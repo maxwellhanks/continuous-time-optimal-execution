@@ -1,1 +1,0 @@
-# continuous-time-optimal-execution
