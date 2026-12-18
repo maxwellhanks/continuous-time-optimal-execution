@@ -1,0 +1,421 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[hmargin=26mm,top=25mm,bottom=26mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,booktabs,graphicx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\definecolor{ink}{HTML}{174F73}
+\usepackage[colorlinks,allcolors=ink,pdfauthor={Maxwell Hanks},
+ pdftitle={Continuous-Time Optimal Execution via Hamilton-Jacobi-Bellman Theory and Neural Feedback Controls}]{hyperref}
+\usepackage{fancyhdr}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textsc{Continuous-Time Optimal Execution}}
+\fancyhead[R]{\small Maxwell Hanks}
+\fancyfoot[C]{\thepage}
+\setlength{\headheight}{14pt}
+\renewcommand{\headrulewidth}{0.3pt}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newcommand{\E}{\mathbb E}
+\newcommand{\R}{\mathbb R}
+\newcommand{\A}{\mathcal A}
+\newcommand{\IS}{\mathrm{IS}}
+\newcommand{\dd}{\,\mathrm d}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\sgn}{\operatorname{sgn}}
+\newcommand{\Vg}{V_N}
+\allowdisplaybreaks[1]
+\widowpenalty=10000 \clubpenalty=10000
+\raggedbottom
+\title{Continuous-Time Optimal Execution via\\ Hamilton--Jacobi--Bellman Theory\\ and Neural Feedback Controls}
+\author{Maxwell Hanks}
+\date{June 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A trader who must sell by a deadline can reduce price risk by selling early, at the expense of greater temporary impact. We derive the Hamilton--Jacobi--Bellman equation for this problem and recover the Almgren--Chriss schedule by sending a terminal penalty to infinity. For a power-law trading cost, a scalar equation replaces the quadratic Riccati solution and provides a lower bound for any admissible liquidation strategy. We use this bound to assess neural feedback controls trained directly on execution cost. In a normalised example with 32 trading intervals, the exported schedules cost at most 1.59 basis points above the continuous optimum under quadratic cost and 3.98 under square-root impact per share. Most of this difference comes from the trading grid. When volatility switches between two states, a policy trained at one switching intensity can perform worse than a fixed schedule based on average variance. We identify the fast-switching limit that explains this reversal.
+\end{abstract}
+
+\section{Introduction}\label{sec:introduction}
+Suppose two traders sell the same number of shares by the same deadline. One sells at a constant rate. The other sells more in the first half of the day, leaving fewer shares exposed to price movements in the second half. If the price concession per share increases with trading speed, the second trader pays more to trade. How much extra cost should the trader accept to reduce exposure?
+
+Almgren and Chriss~\cite{ac} answer this question on a discrete trading grid. With linear temporary price impact and quadratic inventory risk, the optimal inventory curve is a hyperbolic sine. Almgren~\cite{power} extends the analysis to power-law price concessions, and Gu\'eant~\cite{gueant} gives a Hamiltonian characterisation for a broader class of liquidation problems. These models provide useful tests of a numerical policy because one can compute the optimum independently of the policy itself.
+
+Our aim is to measure the loss incurred when an execution desk replaces the optimiser with a learned rule that updates at fixed times. Two comparisons are needed. The difference between the continuous optimum and the best schedule on the desk's grid measures the cost of infrequent decisions. The extra cost of the learned rule on that grid measures the loss from approximation and training. Separating these losses tells the desk whether it has more to gain from trading more frequently or from improving the rule.
+
+Sections~\ref{sec:setup} and~\ref{sec:numerics} develop the quadratic benchmark and its discretisation. Section~\ref{sec:nonlinear} derives a power-law benchmark, and Section~\ref{sec:neural} constructs a feedback rule that always completes the order. With constant coefficients, the price path carries no information about future costs. Section~\ref{sec:regime} introduces an observed volatility regime so that information arriving during execution matters. Section~\ref{sec:experiments} reports numerical results, and Section~\ref{sec:conclusion} discusses their scope.
+
+\section{Stochastic setup and the quadratic solution}\label{sec:setup}
+\subsection{From shortfall to running cost}
+Let $(\Omega,\mathcal F,(\mathcal F_t)_{0\le t\le T},\mathbb P)$ satisfy the usual conditions and support a standard Brownian motion $W$ with respect to this filtration. A positive trading rate denotes a sale. Starting with $x$ shares at time $t$, inventory and mid-price satisfy
+\begin{equation}\label{eq:dyn}
+ X_s=x-\int_t^s v_u\dd u,\qquad
+ \mathrm dS_s=\sigma\dd W_s+g(v_s)\dd s .
+\end{equation}
+Initially $(t,x)=(0,q)$ with $q>0$ and $T>0$. For now $\sigma>0$ is constant and $g=0$. Let $\A_t$ comprise progressively measurable real rates with $\E\int_t^T v_s^2\dd s<\infty$. Write $\A_t^0(x)$ for the subset with $X_T=0$ almost surely. Allowing purchases simplifies the optimisation. We will see that the minimiser sells throughout.
+
+At the execution price $\widehat S_s=S_s-\kappa v_s$, $\kappa>0$, a completed order incurs implementation shortfall
+\begin{equation}\label{eq:is}
+ \IS(v)=qS_0-\int_0^T v_s\widehat S_s\dd s
+       =\int_0^T\kappa v_s^2\dd s-\sigma\int_0^T X_s\dd W_s .
+\end{equation}
+Indeed $X$ has finite variation, so the product rule gives
+$\mathrm d(X_sS_s)=X_s\dd S_s-v_s S_s\dd s$. Integrating and using $X_T=0$ yields~\eqref{eq:is}. The bound $\sup_s |X_s|^2\le 2q^2+2T\int_0^T v_s^2\dd s$ ensures the stochastic integral has mean zero. For a deterministic strategy the shortfall is Gaussian, with
+\begin{equation}\label{eq:moments}
+ \mu=\int_0^T\kappa v_s^2\dd s,\qquad
+ \nu=\Var(\IS)=\sigma^2\int_0^T X_s^2\dd s .
+\end{equation}
+
+For random rates, impact cost can itself vary and covary with the price term. We penalise the expected quadratic variation of the price exposure, which is additive across trading intervals~\cite{tse,cartea}. Put $\rho=\lambda\sigma^2$ for risk aversion $\lambda\ge0$ and $f(x,v)=\kappa v^2+\rho x^2$. For a finite penalty $\alpha\ge0$, define
+\begin{equation}\label{eq:pen}
+ J_\alpha(t,x;v)=\E\left[\int_t^T f(X_s,v_s)\dd s+\alpha X_T^2\right],
+ \qquad V_\alpha(t,x)=\inf_{v\in\A_t}J_\alpha(t,x;v).
+\end{equation}
+For an unfinished order this amounts to marking residual inventory at the terminal mid-price and charging a separate penalty. Write $J$ for the running cost alone and $V$ for its infimum over $\A_t^0(x)$. For deterministic completed orders, $J(0,q;v)=\mu+\lambda\nu$. We make no claim about minimising the mean--variance criterion over adapted rates.
+
+\subsection{Dynamic programming and verification}
+\begin{proposition}\label{prop:dpp}
+For $t<u\le T$ the penalised value satisfies
+\begin{equation}\label{eq:dpp}
+ V_\alpha(t,x)=\inf_{v\in\A_t}\E\left[\int_t^u f(X_s,v_s)\dd s+V_\alpha(u,X_u)\right].
+\end{equation}
+Where $V_\alpha$ is continuously differentiable, its Hamilton--Jacobi--Bellman (HJB) equation is
+\begin{equation}\label{eq:hjb}
+ \partial_t V_\alpha+\inf_{v\in\R}\{f(x,v)-v\partial_x V_\alpha\}=0,
+ \qquad V_\alpha(T,x)=\alpha x^2 .
+\end{equation}
+\end{proposition}
+\begin{proof}
+Almost every realised rate path is feasible for the deterministic problem and incurs at least its infimum. Deterministic rates are admissible, so the two values coincide. The deterministic minimum exists by coercivity and weak lower semicontinuity on $L^2[t,T]$, since the inventory and terminal state are continuous affine functions of the rate in $L^2$ and $\R$, respectively. Splitting a minimising path and replacing any suboptimal continuation proves~\eqref{eq:dpp} for deterministic controls. The same pathwise comparison allows arbitrary adapted prefixes on the right.
+
+For $u=t+h$, using any constant rate on this prefix and taking $h\downarrow0$ gives $\partial_t V_\alpha+f-v\partial_xV_\alpha\ge0$ for each $v$. Along the deterministic minimiser the integrated inequality is an equality by~\eqref{eq:dpp} and the chain rule. If the minimum were strictly positive at $(t,x)$, continuity of the minimised expression would keep it positive on a short initial segment of this path, a contradiction. There is no second derivative because inventory has zero quadratic variation.
+\end{proof}
+
+Minimisation gives $v=\partial_xV_\alpha/(2\kappa)$ and hence
+$\partial_tV_\alpha+\rho x^2-(\partial_xV_\alpha)^2/(4\kappa)=0$.
+Quadratic homogeneity suggests $V_\alpha=A_\alpha(t)x^2$. An additive term would have zero derivative and zero terminal value. We verify the candidate directly, following classical verification~\cite{fs,pham}.
+
+\begin{theorem}[Penalised and constrained liquidation]\label{thm:ac}
+Set $\gamma=\sqrt{\rho/\kappa}$ and $r=T-t$. For $\gamma>0$ let
+\[
+ D_\alpha(r)=\cosh(\gamma r)+\frac{\alpha}{\kappa\gamma}\sinh(\gamma r).
+\]
+Then $V_\alpha(t,x)=A_\alpha(t)x^2$, where
+\begin{equation}\label{eq:ric}
+ \dot A_\alpha=A_\alpha^2/\kappa-\rho,\quad A_\alpha(T)=\alpha,\qquad
+ A_\alpha(t)=\kappa\frac{D_\alpha'(r)}{D_\alpha(r)}.
+\end{equation}
+The unique optimal rate is $A_\alpha(s)X_s/\kappa$ up to equality almost everywhere. As $\alpha\to\infty$, $V_\alpha(t,x)\uparrow V(t,x)=\kappa\gamma\coth(\gamma r)x^2$ for $t<T$. The constrained inventory and rate are
+\begin{equation}\label{eq:ac}
+ X_s^*=x\frac{\sinh(\gamma(T-s))}{\sinh(\gamma r)},\qquad
+ v_s^*=x\gamma\frac{\cosh(\gamma(T-s))}{\sinh(\gamma r)} .
+\end{equation}
+At $\gamma=0$ take $D_\alpha(r)=1+\alpha r/\kappa$, $V(t,x)=\kappa x^2/r$ and $v_s^*=x/r$.
+\end{theorem}
+\begin{proof}
+Substitution gives the Riccati equation in~\eqref{eq:ric}, solved by the stated ratio since $D_\alpha''=\gamma^2 D_\alpha$, $D_\alpha(0)=1$ and $D_\alpha'(0)=\alpha/\kappa$. Differentiating $A_\alpha(s)X_s^2$ and completing the square yields
+\begin{equation}\label{eq:square}
+ J_\alpha(t,x;v)-A_\alpha(t)x^2
+ =\kappa\E\int_t^T\left(v_s-\frac{A_\alpha(s)}{\kappa}X_s\right)^2\dd s .
+\end{equation}
+The square vanishes precisely along $X_s^\alpha=xD_\alpha(T-s)/D_\alpha(r)$, an admissible deterministic path. In particular $X_T^\alpha=x/D_\alpha(r)$.
+
+Every completed order bounds $V_\alpha$ from above by its running cost. The values increase with $\alpha$, and the ratio in~\eqref{eq:ric} has the asserted limit. Dividing numerator and denominator of $X^\alpha$ by $\alpha$ gives uniform convergence of both inventories and rates on $[t,T]$ to~\eqref{eq:ac} for fixed $t<T$. The penalty $\alpha x^2/D_\alpha(r)^2$ tends to zero. Thus the limiting path completes the order and attains the limiting lower bound. Strict convexity gives uniqueness. The same argument with the linear $D_\alpha$ covers $\rho=0$.
+\end{proof}
+
+The hard terminal value is zero at $x=0$ and infinite elsewhere. Although the feedback coefficient diverges like $1/(T-t)$, the rate along~\eqref{eq:ac} remains finite. At zero risk the inventory decreases linearly, giving the time-weighted average price (TWAP) schedule. Increasing risk aversion or decreasing impact raises $\gamma$ and accelerates sales. Instantaneous liquidation is only a limiting description, since a block at time zero is inadmissible.
+
+\section{Numerical simulation and discretisation}\label{sec:numerics}
+\subsection{From discrete trades to the continuous schedule}
+Let $h=T/N$, $t_n=nh$ and $x_n=X_{t_n}$. In the discrete quadratic benchmark with end-of-trade inventory exposure~\cite{ac}, minimise
+\[
+ \sum_{n=0}^{N-1}\left[\frac{\kappa}{h}(x_n-x_{n+1})^2+\rho h x_{n+1}^2\right],
+ \qquad x_0=q,\quad x_N=0 .
+\]
+The first-order conditions give $x_{n+1}-(2+\gamma^2h^2)x_n+x_{n-1}=0$.
+Writing $\cosh(\gamma_hh)=1+\gamma^2h^2/2$ gives the solution
+$x_n=q\sinh(\gamma_h(T-t_n))/\sinh(\gamma_h T)$. Since $\gamma_h\to\gamma$, this recovers~\eqref{eq:ac}. This calculation also identifies the timing convention behind the discrete limit.
+
+For all experiments we instead trade continuously at a constant rate $(x-y)/h$ between successive inventories $x$ and $y$. If temporary cost per unit time is $\kappa|v|^\delta$, exact integration along the linear inventory segment gives
+\begin{equation}\label{eq:stage}
+ L_h(x,y)=\kappa h^{1-\delta}|x-y|^\delta+
+           \frac{\rho h}{3}(x^2+xy+y^2).
+\end{equation}
+Thus even at $\delta=2$ the two finite grids differ. We optimise the sum of~\eqref{eq:stage} with $x_N=0$, avoiding any numerical choice of a large penalty or evaluation of singular feedback at $T$.
+
+\subsection{Simulating shortfall}
+For arithmetic Brownian motion the Euler--Maruyama step $S_{n+1}=S_n+\sigma\sqrt h\,Z_n$ is exact at grid times. The Milstein correction vanishes. To simulate the exposure within each interval as well, take independent standard normals $Z_n,Y_n$, independent across intervals. Jointly with $\Delta W_n=\sqrt h Z_n$, the exposure integral has the representation
+\begin{equation}\label{eq:noise}
+ \int_{t_n}^{t_{n+1}}X_s\dd W_s
+ \ \overset{d}{=}\ \sqrt h\left(\frac{x+y}{2}Z_n+
+                          \frac{y-x}{\sqrt{12}}Y_n\right).
+\end{equation}
+Here $y$ is chosen at $t_n$. Conditional on the decision, the two Brownian integrals are jointly Gaussian. The linear function $X$ has interval mean $(x+y)/2$ and mean squared deviation $(y-x)^2/12$, giving the two orthogonal components in~\eqref{eq:noise}. Using only the left inventory would introduce a variance error even with exact price increments.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{Figures/benchmark.pdf}
+\caption{Left, the continuous schedule for several urgency levels with $T=q=1$. Right, simulated shortfalls for the optimal 32-interval quadratic schedule at $\kappa=\sigma=1$ and $\lambda=4$. The curve uses the exact moments of this grid schedule.}\label{fig:benchmark}
+\end{figure}
+
+\section{Nonlinear temporary impact}\label{sec:nonlinear}
+\subsection{The Hamiltonian and an implicit solution}
+Suppose the price concession is $\kappa\sgn(v)|v|^{\delta-1}$ per share, so that cost per unit time is $\kappa|v|^\delta$ with $\delta>1$. In particular, square-root impact means $\delta=3/2$. The units of $\kappa$ change with $\delta$. We keep $g=0$ to isolate this effect. If $g(v)=-\eta v$, integration by parts adds $\eta\int_0^T X_s v_s\dd s=\eta q^2/2$ to the shortfall of any completed order. A nonlinear $g$ generally leaves the schedule-dependent term $-\int_0^T X_sg(v_s)\dd s$ and requires a separate analysis.
+
+For the power-law problem require $\E\int_t^T(|v_s|^\delta+X_s^2)\dd s<\infty$ and $X_T=0$ almost surely. Write $V_\delta$ for its value, so $V_2=V$. The conjugate of $c(v)=\kappa|v|^\delta$ is
+\begin{equation}\label{eq:conjugate}
+ H(p)=\sup_v\{pv-c(v)\}
+ =\kappa(\delta-1)\left(\frac{|p|}{\kappa\delta}\right)^{\delta/(\delta-1)},
+ \qquad H'(p)=\sgn(p)\left(\frac{|p|}{\kappa\delta}\right)^{1/(\delta-1)} .
+\end{equation}
+At smooth points the HJB equation becomes $\partial_tV_\delta+\rho x^2-H(\partial_xV_\delta)=0$, with optimal rate $H'(\partial_x V_\delta)$. When $\rho>0$ and $\delta\ne2$, a quadratic candidate generates an unmatched power $|x|^{\delta/(\delta-1)}$. The Riccati reduction fails. A scalar equation still suffices in the constant-coefficient case.
+
+\begin{proposition}[A lower bound and an attaining path]\label{prop:dual}
+Let $x>0$, $r=T-t>0$ and $1<\delta\le2$. For $e>0$ define
+\[
+ u_e(y)=\left(\frac{e+\rho y^2}{\kappa(\delta-1)}\right)^{1/\delta},
+ \qquad p_e(y)=\kappa\delta\,u_e(y)^{\delta-1}.
+\]
+Then
+\begin{equation}\label{eq:bound}
+ V_\delta(t,x)\ \ge\ B(e):=\int_0^x p_e(y)\dd y-er .
+\end{equation}
+Equality holds for the unique $e$ satisfying
+\begin{equation}\label{eq:shoot}
+ \int_0^x\frac{\dd y}{u_e(y)}=r .
+\end{equation}
+The optimal path solves $\dot X_s=-u_e(X_s)$ with $X_t=x$.
+\end{proposition}
+\begin{proof}
+Since $H(p_e(y))=e+\rho y^2$, the conjugate inequality gives
+$\kappa|v|^\delta+\rho y^2\ge p_e(y)v-e$, with equality exactly when $v=u_e(y)$. The integral of $p_e(X_s)v_s$ equals $\int_0^x p_e(y)\dd y$ pathwise by the chain rule, even if the strategy buys at some times. This proves~\eqref{eq:bound}. The left side of~\eqref{eq:shoot} decreases continuously to zero as $e$ increases to infinity. At $e\downarrow0$ it diverges, since for $\rho>0$ the limiting integrand is proportional to $y^{-2/\delta}$ near zero, and for $\rho=0$ it diverges everywhere. Separation of variables now shows that the equality path reaches zero at $T$. Strict convexity ensures uniqueness.
+\end{proof}
+
+The terminal rate determines the marginal cost of shortening the horizon, $e=\kappa(\delta-1)u_e(0)^\delta$. Indeed $\partial_e p_e=1/u_e$, so~\eqref{eq:shoot} makes $B$ stationary in $e$. Differentiating the attained bound gives $\partial_xV_\delta=p_e(x)$ and $\partial_tV_\delta=e$, verifying the HJB equation directly. Thus a feedback rate at a new state can be found by solving one scalar problem. For $\delta>2$ and $\rho>0$ the duration at $e=0$ is finite. If the available time exceeds this duration, the equality path reaches zero early and can remain there, using $p_0(0)=0$. This is why the positive-root assertion has an exponent restriction.
+
+\subsection{A benchmark on the trading grid}\label{sec:grid}
+Let $F_n(x)$ be the minimum remaining cost with decisions at grid times. For nonnegative inventory,
+\begin{equation}\label{eq:bell}
+ F_n(x)=\min_{0\le y\le x}\{L_h(x,y)+F_{n+1}(y)\},\qquad
+ F_N(0)=0,\quad F_N(x)=+\infty\ (x\ne0).
+\end{equation}
+The restriction to sales matches the learned policy. In the reported grids the computed minimum has strictly positive sales, and the unconstrained first-order conditions hold to numerical precision. We denote $F_0(q)$ by $\Vg$. Instead of discretising inventory a second time, we minimise the same sum over the $N-1$ interior nodes using a damped Newton iteration with a tridiagonal Hessian.
+
+To check this computation, let $G$ denote the sum of stage costs, $\mathbf x$ the interior inventory vector and $\mathbf g=\nabla G(\mathbf x)$. Convexity gives
+\begin{equation}\label{eq:tangent}
+ 0\le G(\mathbf x)-\Vg\le \mathbf g^\top\mathbf x-
+ q\min_{0\le k<N}\sum_{j=1}^k g_j .
+\end{equation}
+The empty sum is zero. The bound follows by minimising the tangent plane over $q\ge x_1\ge\cdots\ge x_{N-1}\ge0$. Each vertex holds $q$ for a prefix of nodes and zero thereafter. This provides an independent stopping criterion for the numerical solver.
+
+There is also a direct estimate of the cost of the time grid. For the solution of Proposition~\ref{prop:dual} on $[0,T]$, let $M=\sup_s|\ddot X_s^*|<\infty$. Linear interpolation of its nodal values has uniform error at most $Mh^2/8$. Its rate on each interval equals the average optimal rate, so Jensen's inequality bounds its impact cost from above by the continuous optimum's impact cost. Both inventory paths lie in $[0,q]$. Consequently
+\begin{equation}\label{eq:gridrate}
+ 0\le \Vg-V_\delta(0,q)\le \rho TqMh^2/4 .
+\end{equation}
+This estimate concerns trading frequency. Brownian sampling error plays no part in it.
+
+\section{Neural approximation of the feedback rule}\label{sec:neural}
+\subsection{A policy that completes the order}
+We minimise the cost of a differentiable rollout, as in direct neural stochastic control~\cite{han}. This differs from estimating action values from order-book data as in deep Q-learning for execution~\cite{ning}. Here both the state transition and the cost are known. The network receives no optimal rates or values during training.
+
+For $x>0$ and remaining time $r$, rescale inventory by $x$ and time by $r$. A rate then scales as $x/r$, and factoring $\kappa x^\delta r^{1-\delta}$ out of the objective leaves a dimensionless risk coefficient
+\begin{equation}\label{eq:z}
+ z=\frac{\rho}{\kappa}x^{2-\delta}r^\delta .
+\end{equation}
+For quadratic impact $z$ is independent of order size. With square-root impact a larger order has greater relative exposure at the same horizon. Mid-price is absent from~\eqref{eq:z} because it does not predict future coefficients or enter the running cost.
+
+With $m$ intervals left, let $r=mh$ and let $d_\theta$ be a positive scalar network. We choose the next inventory and hence the rate by
+\begin{equation}\label{eq:policy}
+ y=x\left(1-\frac1m\right)
+ \exp\left[-\frac{z}{m}d_\theta\big(\log(1+z),1/m\big)\right],
+ \qquad \pi_\theta=\frac{x-y}{h} .
+\end{equation}
+At $x=0$ we set $y=0$. The prefactor implements TWAP and forces the last decision to sell all remaining shares. The exponential allows more rapid sales while preserving nonnegative inventory. This imposes a restriction beyond feasibility, since the rule cannot initially sell more slowly than TWAP. For the present constant-coefficient problem, the optimal rate decreases along the path by Proposition~\ref{prop:dual}, so its first interval sells at least the average amount. Signals predicting price appreciation would call for a less restrictive policy.
+
+\subsection{Training and measuring excess cost}
+For each exponent we train a separate multilayer perceptron with two hidden layers of 16 units, hyperbolic tangent activations and a softplus output $\log(1+\exp a)$. All layers include biases. We sample the initial coefficient $z_0$ uniformly on $[0,9]$ and use $q=T=\kappa=1$, $\rho=z_0$ in the normalised rollout. At each step we recompute~\eqref{eq:z}. For a batch of size $B$ we differentiate
+\[
+ \widehat{\mathcal L}(\theta)=\frac1B\sum_{b=1}^{B}
+ \sum_{n=0}^{N-1} L_h\big(x_n^{(b)},x_{n+1}^{(b)}\big)
+\]
+through the inventory recursion. Each stage uses the sampled coefficient of that order. Integrating out the Brownian motion removes noise from the gradient without changing its expectation. Section~\ref{sec:regime} adds random state paths to the training loop.
+
+For a feasible policy $\pi$ let $J(\pi)$ denote its expected running cost at the specified initial state. The additive loss decomposes exactly as
+\begin{equation}\label{eq:split}
+ \underbrace{J(\pi)-V_\delta(0,q)}_{\text{total loss}}=
+ \underbrace{J(\pi)-\Vg}_{\text{policy loss}}+
+ \underbrace{\Vg-V_\delta(0,q)}_{\text{grid loss}} .
+\end{equation}
+Both terms are nonnegative for our sales-only policies. We report relative loss against a reference $C$ as $10^4(J(\pi)/C-1)$ basis points (bp) of objective value. An upper bound $U$ on the policy cost and a lower bound $L$ on the continuous optimum imply $\varepsilon$-optimality with $\varepsilon=U-L$. Appendix~\ref{sec:certificate} constructs such bounds for the saved schedules. They apply to individual orders. Neither a small training loss nor this finite set of checks yields a uniform guarantee over states.
+
+\section{Regime switching and model misspecification}\label{sec:regime}
+\subsection{Observed volatility}
+We return to quadratic cost to isolate the effect of changing volatility. Let $I$ be a continuously observed two-state Markov chain independent of $W$, with states $L,H$, generator $Q$ and $\mathrm dS_t=\sigma_{I_{t-}}\dd W_t$. Use the usual augmented joint filtration. Write $\rho_i=\lambda\sigma_i^2$. The trader can condition on the state, while future switches remain uncertain. More general liquidation problems with switching and singular terminal conditions are studied by Fu, Shi and Xu~\cite{fu}.
+
+In state $i$ the finite-penalty HJB equation gains the term $(QV)_i$ because a jump changes continuation value. Substituting $V_i(t,x)=A_i(t)x^2$ gives
+\begin{equation}\label{eq:coupled}
+ \partial_tV_i+\rho_i x^2-\frac{(\partial_x V_i)^2}{4\kappa}+(QV)_i=0,
+ \qquad
+ \dot A_i=\frac{A_i^2}{\kappa}-\rho_i-(QA)_i,\quad A_i(T)=\alpha .
+\end{equation}
+The optimal rate is $A_i(t)x/\kappa$. For finite $\alpha$, the time-reversed system is cooperative and comparison with scalar equations at the smallest and largest $\rho_i$ bounds both coefficients. Applying the product rule with jumps to $A_{I_s}(s)X_s^2$ adds the generator drift and a compensated jump term of mean zero. Its integrability follows from bounded coefficients, bounded intensities and $\E\sup_s X_s^2<\infty$. This gives the same square identity as~\eqref{eq:square} with the current state's coefficient.
+
+For the hard constraint, monotonicity in $\alpha$ and the scalar bounds yield a finite limit on every compact time interval before $T$. Passing to the limit in the integral form of~\eqref{eq:coupled} there gives, in remaining time $r$, the representation
+\begin{equation}\label{eq:singular}
+ A_i(T-r)=\kappa/r+D_i(r),\qquad
+ D_i'=\rho_i-2D_i/r-D_i^2/\kappa+(QD)_i .
+\end{equation}
+The scalar bounds give $0\le D_i(r)=O(r)$ near zero. Multiplying by $r^2$ and integrating yields $D_i(r)=\rho_i r/3+O(r^2)$. Under the limiting feedback, $|X_s|\le |x|(T-s)/(T-t)$, so rates stay bounded and $A_{I_s}(s)X_s^2\to0$. Applying the square identity up to $T-\epsilon$ and passing to the limit shows this policy attains the lower bound supplied by the penalised values.
+
+\subsection{Decisions at fixed times}
+Now the trader observes the current regime at each decision and holds the rate fixed until the next one. Put $P=\exp(hQ)$, and write $\boldsymbol\rho=(\rho_L,\rho_H)^\top$. The exact expected interval risk conditional on $I_{t_n}=i$ is
+\begin{equation}\label{eq:regimerisk}
+ a_i x^2+b_i xy+c_i y^2
+ =h\int_0^1 (\exp(uhQ)\boldsymbol\rho)_i
+          \big((1-u)x+uy\big)^2\dd u .
+\end{equation}
+This integral accounts for switches between decisions. The next inventory $y=kx$ is chosen before these switches. If the next value coefficients are $B_{n+1}$, the current ones satisfy
+\begin{equation}\label{eq:dpreg}
+ B_{n,i}=\min_{0\le k\le1}
+ \left\{\ell+a_i+(b_i-2\ell)k+
+ [\ell+c_i+(PB_{n+1})_i]k^2\right\},\qquad \ell=\kappa/h .
+\end{equation}
+Set $B_N=0$ and require $k=0$ at $n=N-1$. Earlier, the minimiser is $(\ell-b_i/2)/[\ell+c_i+(PB_{n+1})_i]$ clipped to $[0,1]$. Substituting the chosen fractions instead of minimising evaluates any policy of this form without Monte Carlo error.
+
+We take $Q_{LH}=Q_{HL}=\beta$, $Q_{ii}=-\beta$ and equally likely initial states. Under $T=q=\kappa=1$, the learned fraction is
+\[
+ k_\theta(m,i)=(1-1/m)\exp[-rh\,d_\theta(r,s_i)],
+ \qquad s_L=-1,\quad s_H=1 .
+\]
+For each training path we simulate successive states with transition matrix $P$, accumulate temporary cost and~\eqref{eq:regimerisk}, and differentiate through the inventory path. The transition law is independent of the control. One network trains at $\beta=1$. A second draws $\beta$ uniformly from $\{0.1,1,8\}$ once per order. The networks see the current state and remaining time only. Randomising $\beta$ targets average cost under this distribution. It gives no worst-case guarantee and the policy has no memory from which to estimate $\beta$.
+
+\begin{proposition}[Rapid switching on a fixed grid]\label{prop:fast}
+As $\beta\to\infty$ with $N$ fixed, the optimal grid coefficients and fractions converge in both states to those for constant risk $\bar\rho=(\rho_L+\rho_H)/2$.
+\end{proposition}
+\begin{proof}
+For $s>0$ the conditional risk is $\bar\rho+(\rho_i-\bar\rho)e^{-2\beta s}$. Thus the rows of $P$ approach $(1/2,1/2)$, and dominated convergence in~\eqref{eq:regimerisk} gives the risk coefficients of~\eqref{eq:stage} at $\bar\rho$. Starting at the forced final trade, backward induction in~\eqref{eq:dpreg} gives convergence of the minima and unique minimisers since the quadratic coefficient is at least $\ell>0$.
+\end{proof}
+A schedule that ignores the state is therefore a useful control experiment. Under stationary initial probabilities its expected cost is the same at every $\beta$, whereas the information in the current regime decays as switching accelerates.
+
+\section{Numerical experiments and results}\label{sec:experiments}
+All examples use synthetic parameters with $q=T=\kappa=1$. We use $N=32$ unless otherwise stated. For each of the four training specifications we run Adam for 1,500 updates with seeds 11, 29 and 47. The learning rate is $0.01$ for the first 1,000 updates, $0.002$ for the next 350 and $0.0004$ for the final 150. Batch sizes are 128 orders for constant risk and 256 paths for switching risk. We evaluate the final weights for every seed. The ranges below describe training variability across three runs, not sampling confidence intervals.
+
+\subsection{Price simulation and grid convergence}
+For the quadratic grid minimum at $\sigma=1$ and $\lambda=4$, we simulate 100,000 independent shortfalls by~\eqref{eq:noise} with NumPy seed 202606. Figure~\ref{fig:benchmark} shows the resulting distribution. The sample mean of 1.18971 differs from the exact 1.18916 by 0.37 Monte Carlo standard errors, using $\sqrt{\nu/100000}$. The sample variance is 0.22110 against 0.22144. The mean of the largest 5,000 losses is 2.15917, compared with Gaussian expected shortfall $\mu+\sqrt\nu\,\varphi(\Phi^{-1}(0.95))/0.05=2.15982$, where $\varphi$ and $\Phi$ denote the standard normal density and distribution function. These checks concern realised shortfall. The running objective itself is deterministic for this schedule.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{Figures/profiles.pdf}
+\caption{Optimal rates and the cost of holding rates constant between decisions at $\rho=4$. For $\delta=3/2$ the price concession is the square root of the trading rate. Both impact laws charge one unit per unit time at rate one. The right panel uses logarithmic axes.}\label{fig:profiles}
+\end{figure}
+
+At $\rho=4$ the continuous values are 2.07462944 for $\delta=2$ and 1.82787124 for $\delta=3/2$. The latter uses scalar root finding in~\eqref{eq:shoot} with adaptive quadrature. The grid solver stops when~\eqref{eq:tangent} is below $2\times10^{-11}$. From $N=8$ to 256 the quadratic grid loss falls from $4.60\times10^{-3}$ to $4.50\times10^{-6}$, and the power-law loss from $1.15\times10^{-2}$ to $1.14\times10^{-5}$. Doubling $N$ approximately quarters each loss, consistent with~\eqref{eq:gridrate}. The larger initial rate in Figure~\ref{fig:profiles} reflects the lower marginal cost of fast trading under the chosen power-law normalisation.
+
+\subsection{How much does the learned rule add?}
+Table~\ref{tab:gaps} separates the two components of~\eqref{eq:split}. At $z_0=4$ the median learned quadratic schedule sells 6.27\% of the initial order in the first interval. The power-law rule sells 11.68\%. Reusing the quadratic grid optimiser under power-law cost gives 1.954004, about 686 bp above the power-law grid optimum. By comparison, the worst of the three power-law networks is less than 0.002 bp above that optimum. TWAP costs $1+4/3$ under either law.
+
+\begin{table}[htbp]
+\centering
+\caption{Median cost and relative loss across three seeds. Grid and total bp use $\Vg$ and $V_\delta(0,1)$ respectively as denominators. The risk level 16 lies outside the training interval.}\label{tab:gaps}
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Cost exponent & $z_0$ & Continuous & Grid & Network & Grid bp & Total bp\\
+\midrule
+$2$ & 1 & 1.313035 & 1.313059 & 1.313073 & 0.1068 & 0.289\\
+    & 4 & 2.074629 & 2.074918 & 2.074927 & 0.0443 & 1.433\\
+    & 9 & 3.014909 & 3.015981 & 3.016051 & 0.2346 & 3.787\\
+    &16 & 4.002685 & 4.005276 & 4.009185 & 9.7611 & 16.241\\
+\midrule
+$3/2$ & 1 & 1.284654 & 1.284715 & 1.284715 & 0.0014 & 0.480\\
+    & 4 & 1.827871 & 1.828597 & 1.828597 & 0.0004 & 3.972\\
+    & 9 & 2.365214 & 2.368071 & 2.368072 & 0.0031 & 12.081\\
+    &16 & 2.859261 & 2.866716 & 2.866865 & 0.5183 & 26.595\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For the median quadratic run at $z_0=4$, the total excess cost is about $2.97\times10^{-4}$, of which $2.88\times10^{-4}$ comes from the grid. For power-law cost the grid accounts for more than 99.9\% of the median loss. The bound in Appendix~\ref{sec:certificate} gives conservative total losses of at most 1.59 and 3.98 bp, respectively, across all three exported schedules for each exponent. These are basis points of the objective, not of initial portfolio value.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{Figures/learning.pdf}
+\caption{Cost above the 32-interval optimum. Lines show medians and shading spans the three seeds. Left, checkpoint evaluations at fixed $z_0=4$. Right, final evaluations at 90 equally spaced risk levels from 0.05 to 8.95. Both vertical scales are logarithmic.}\label{fig:learning}
+\end{figure}
+
+The loss generally falls during training but can increase between checkpoints (Figure~\ref{fig:learning}). Across the 90 test levels and three seeds the largest grid losses are below 0.76 bp for quadratic and 0.010 bp for power-law cost. At $z_0=16$ the median quadratic grid loss rises to 9.76 bp. The tests support interpolation within the sampled range and give reason for caution when extrapolating.
+
+\subsection{The cost of an incorrect switching intensity}
+We set $(\rho_L,\rho_H)=(0.25,16)$. Table~\ref{tab:switch} compares the two learned policies with the grid optimiser calibrated at $\beta=1$ and a deterministic schedule optimised at $\bar\rho=8.125$. The matched benchmark uses the true $\beta$ at each row. We integrate~\eqref{eq:regimerisk} by 24-point Gauss--Legendre quadrature and solve~\eqref{eq:singular} from $r=10^{-7}$ using $D_i(r)=\rho_i r/3$ initially. Starting at $10^{-5}$ changes the reported continuous values by less than $10^{-9}$.
+
+\begin{table}[htbp]
+\centering
+\caption{Switching risk. The first two cost columns average over initial states. The remaining columns give excess cost in bp above the matched grid optimum. Neural entries are medians. Fixed uses the grid policy for intensity one. Blind ignores the regime.}\label{tab:switch}
+\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Matched cost} & \multicolumn{4}{c}{Excess cost (bp)}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-7}
+$\beta$ & Continuous & Grid & Fixed & Nominal & Mixture & Blind\\
+\midrule
+0.1 & 2.56505 & 2.56854 & 101.43 & 103.68 & 179.37 & 1175.51\\
+0.3 & 2.60382 & 2.61067 & 51.96 & 53.64 & 111.58 & 995.15\\
+1   & 2.69354 & 2.70614 & 0.00 & 0.17 & 12.24 & 607.26\\
+3   & 2.79393 & 2.80797 & 100.21 & 98.14 & 43.83 & 222.58\\
+8   & 2.84751 & 2.85686 & 323.55 & 319.35 & 212.14 & 47.65\\
+16  & 2.86222 & 2.86754 & 465.36 & 460.05 & 330.21 & 10.22\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At $\beta=1$ the median nominal policy adds only 0.17 bp to the grid cost. The matched grid itself costs about 47 bp more than continuous observation and trading. At $\beta=8$ the nominal policy loses 319 bp, close to the 324 bp lost by the exact grid policy calibrated at one. This comparison attributes most of the deterioration to the assumed persistence of volatility. Training on a mixture reduces the loss at $\beta=8$ but increases it at $\beta=0.1$. At $\beta=16$, the average-risk schedule beats both networks by a wide margin, consistent with Proposition~\ref{prop:fast}.
+
+Figure~\ref{fig:regimes} shows how the first trade changes. A trader in the high state initially sells nearly 12\% of the order at $\beta=0.1$, more than three times the low-state fraction. At $\beta=16$ the two decisions differ by less than one percentage point. A rule calibrated to persistent volatility continues to make large adjustments after the economic value of those adjustments has fallen.
+
+\begin{figure}[!ht]
+\centering\includegraphics[width=\linewidth]{Figures/regimes.pdf}
+\caption{Left, the first sale under the matched grid policy, conditional on the initial regime. The dashed line uses average variance. Right, median losses of the neural policies and the loss of the deterministic average-variance schedule, relative to the matched grid optimum.}\label{fig:regimes}
+\end{figure}
+
+\section{Conclusion}\label{sec:conclusion}
+The execution model determines what a feedback rule needs to learn. With constant volatility and quadratic cost the HJB equation gives the Almgren--Chriss schedule. With square-root impact the optimal rate also depends on order size, yet the scalar duration equation still permits an independent cost check. In our central example the learned schedules approach the best cost available on the trading grid closely enough that increasing trading frequency offers more scope for improvement than further training.
+
+Switching volatility changes the interpretation of a small approximation error. An accurate approximation to a miscalibrated policy can make expensive decisions, especially when it treats short-lived volatility as persistent. An immediate extension is to estimate regime persistence from the observed switching history and compare the resulting policy with the average-risk schedule. Our experiments use synthetic coefficients, immediate fills and a single asset. They do not establish a trading advantage on market data. Any empirical comparison would also need to estimate the price concession, test the assumed fill dynamics and account for the costs of changing orders more often.
+
+\clearpage
+\appendix
+\small
+\section{Checking the exported schedules}\label{sec:certificate}
+We describe a check that requires no neural network, floating-point quadrature or reference optimiser. At $q=T=\kappa=1$, $\rho=4$, we round each inventory node to the nearest multiple of $1/D$, $D=10^{12}$. The file \texttt{results/schedules.csv} stores the integer numerators. The bounds below concern these feasible piecewise-linear schedules.
+
+For the lower bound choose $e=0.3040873194$ for quadratic and $e=0.0798573717$ for power-law cost. Any positive $e$ is valid in~\eqref{eq:bound}. Put $M=10^5$, $y_j=(j+1/2)/M$ and $w=e+4y^2$. The functions $p_e$ are $2\sqrt w$ and $(27w/4)^{1/3}$, respectively. Writing $a=(\delta-1)/\delta$ gives
+\[
+ p_e''(y)=8\left(\frac{\delta-1}{w}\right)^{1/\delta}
+ \left(1-\frac{8y^2}{\delta w}\right).
+\]
+For these exponents the absolute value of the last factor is at most one, and $|p_e''|\le32$ for both choices of $e$. The composite midpoint error bound implies
+\begin{equation}\label{eq:cert}
+ L=\frac{1}{MD}\sum_{j=0}^{M-1}\lfloor Dp_e(y_j)\rfloor
+       -e-\frac{32}{24M^2}\ \le\ V_\delta(0,1).
+\end{equation}
+The floors follow by integer square or cube roots after scaling the radicand by $D^2$ or $D^3$. For the upper bound use~\eqref{eq:stage} exactly on rational nodes. When $v=b/D\ge0$, bound $v^{3/2}$ above by $b(\lfloor\sqrt{bD}\rfloor+1)/D^2$. Summing produces a rational upper bound $U$.
+
+\begin{table}[!ht]
+\centering
+\caption{Outward-rounded bounds at $z_0=4$. We use the largest upper bound over all three seeds. The last column bounds $10^4(U-L)/L$.}\label{tab:cert}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+$\delta$ & Lower bound & Maximum upper bound & Absolute loss at most & Relative bp\\
+\midrule
+$2$ & 2.074629441305 & 2.074957771995 & 0.000328331 & 1.59\\
+$3/2$ & 1.827871237492 & 1.828597561012 & 0.000726324 & 3.98\\
+\bottomrule
+\end{tabular}
+\end{table}
+The standalone script \texttt{code/certify.py} evaluates~\eqref{eq:cert} and the schedule costs with integer and rational arithmetic. This check bounds the combined grid and policy loss. It does not certify the separate components, the switching experiments or any other initial state.
+
+\setlength{\bibsep}{3pt}
+\renewcommand{\bibfont}{\footnotesize\raggedright}
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}
